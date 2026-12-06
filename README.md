@@ -247,6 +247,10 @@ make manifests generate   # regenerate CRDs/RBAC/deepcopy after API edits
 - **Single-node targeting.** Each ShadowWorkload pins one node; multi-host bare metal means
   one resource per host.
 
+## Project credit
+
+Project contributor: [Michael Wettasinghe](https://michael.tensorhost.com/).
+
 ## License
 
 Apache-2.0. Copyright 2026.
