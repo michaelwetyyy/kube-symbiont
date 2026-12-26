@@ -24,6 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	schedulingv1 "k8s.io/api/scheduling/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -293,8 +294,12 @@ func (r *ShadowWorkloadReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		})
 	}
 
-	if perr := r.Status().Patch(ctx, &sw, client.MergeFrom(statusBase)); perr != nil {
-		return ctrl.Result{}, fmt.Errorf("patch ShadowWorkload status: %w", perr)
+	// Stable failures have no new measurement. Keep polling, but avoid an
+	// empty API patch. Fresh measurements and condition changes still persist.
+	if !equality.Semantic.DeepEqual(statusBase.Status, sw.Status) {
+		if perr := r.Status().Patch(ctx, &sw, client.MergeFrom(statusBase)); perr != nil {
+			return ctrl.Result{}, fmt.Errorf("patch ShadowWorkload status: %w", perr)
+		}
 	}
 
 	log.V(1).Info("Reconciled", "ready", degradedReason == "", "requeueAfter", poll.String())

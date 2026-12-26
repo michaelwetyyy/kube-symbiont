@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"testing"
 	"time"
 
 	zapr "github.com/go-logr/zapr"
@@ -1219,3 +1220,59 @@ var _ = Describe("Scoped Pod cache conflict fallback", func() {
 		Expect(updated.Status.PhantomPod).To(Equal(podKey.Name))
 	})
 })
+
+type missingNodeClient struct {
+	client.Client
+	workload symbiontv1alpha1.ShadowWorkload
+	patches  int
+}
+
+func (c *missingNodeClient) Get(_ context.Context, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	if sw, ok := obj.(*symbiontv1alpha1.ShadowWorkload); ok {
+		c.workload.DeepCopyInto(sw)
+		return nil
+	}
+	return apierrors.NewNotFound(corev1.Resource("nodes"), key.Name)
+}
+
+type countingStatusWriter struct {
+	client.SubResourceWriter
+	owner *missingNodeClient
+}
+
+func (c *missingNodeClient) Status() client.SubResourceWriter {
+	return countingStatusWriter{owner: c}
+}
+
+func (w countingStatusWriter) Patch(_ context.Context, obj client.Object, _ client.Patch, _ ...client.SubResourcePatchOption) error {
+	w.owner.patches++
+	obj.(*symbiontv1alpha1.ShadowWorkload).DeepCopyInto(&w.owner.workload)
+	return nil
+}
+
+func TestUnchangedDegradedStatus(t *testing.T) {
+	c := &missingNodeClient{}
+	c.workload.Name = "example"
+	c.workload.Spec.Node = "missing"
+	c.workload.Generation = 1
+	r := ShadowWorkloadReconciler{Client: c, Recorder: record.NewFakeRecorder(4)}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&c.workload)}
+	for i := 0; i < 12; i++ {
+		if i == 11 {
+			c.workload.Generation++
+		}
+		res, err := r.Reconcile(t.Context(), req)
+		if err != nil || res.RequeueAfter != defaultPollInterval {
+			t.Fatalf("poll %d: result=%v error=%v", i, res, err)
+		}
+	}
+	t.Logf("status patches over 12 polls: %d", c.patches)
+	if c.patches != 2 || len(c.workload.Status.Conditions) != 2 {
+		t.Fatal("expected only initial and generation-change patches")
+	}
+	for _, cond := range c.workload.Status.Conditions {
+		if cond.ObservedGeneration != 2 {
+			t.Fatalf("stale condition: %v", cond)
+		}
+	}
+}
