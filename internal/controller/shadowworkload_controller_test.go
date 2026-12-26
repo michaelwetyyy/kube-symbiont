@@ -1257,7 +1257,7 @@ func TestUnchangedDegradedStatus(t *testing.T) {
 	c.workload.Generation = 1
 	r := ShadowWorkloadReconciler{Client: c, Recorder: record.NewFakeRecorder(4)}
 	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&c.workload)}
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if i == 11 {
 			c.workload.Generation++
 		}
